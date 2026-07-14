@@ -1,0 +1,582 @@
+<meta charset="utf-8">
+<title>MONSTER RED</title>
+<style>
+  html,body{margin:0;height:100%;background:#1a1a2e;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:monospace}
+  #shell{background:#c0c0d0;padding:28px 28px 40px;border-radius:12px 12px 48px 12px;box-shadow:0 8px 30px rgba(0,0,0,.6)}
+  #bezel{background:#3a3a4a;padding:18px 34px;border-radius:8px 8px 32px 8px}
+  canvas{width:480px;height:432px;image-rendering:pixelated;display:block;background:#9bbc0e}
+  #hint{color:#8888aa;margin-top:14px;font-size:13px;text-align:center}
+</style>
+<div id="shell"><div id="bezel"><canvas id="gb" width="160" height="144"></canvas></div></div>
+<div id="hint">ARROWS / WASD move &nbsp;·&nbsp; Z / ENTER confirm &nbsp;·&nbsp; X cancel</div>
+<script>
+'use strict';
+const cv = document.getElementById('gb'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+// Game Boy 4-shade palette, darkest -> lightest
+const P = ['#0f380f', '#306230', '#8bac0f', '#9bbc0e'];
+
+// ---------------- input ----------------
+const held = {}, taps = new Set();
+const KEYMAP = {arrowup:'up', w:'up', arrowdown:'down', s:'down', arrowleft:'left',
+  a:'left', arrowright:'right', d:'right', z:'a', enter:'a', ' ':'a', x:'b', escape:'b'};
+addEventListener('keydown', e => {
+  const k = KEYMAP[e.key.toLowerCase()];
+  if (!k) return;
+  e.preventDefault();
+  if (!held[k]) taps.add(k);
+  held[k] = true;
+});
+addEventListener('keyup', e => {
+  const k = KEYMAP[e.key.toLowerCase()];
+  if (k) held[k] = false;
+});
+const tap = k => taps.has(k);
+
+// ---------------- text ----------------
+function txt(s, x, y, c = 0) {
+  ctx.font = '8px monospace';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = P[c];
+  ctx.fillText(s, x, y);
+}
+function wrap(s, n = 28) {
+  const out = [];
+  for (const word of s.split(' ')) {
+    if (out.length && (out[out.length-1] + ' ' + word).length <= n) out[out.length-1] += ' ' + word;
+    else out.push(word);
+  }
+  return out;
+}
+function box(x, y, w, h) {
+  ctx.fillStyle = P[3]; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = P[0];
+  ctx.fillRect(x+1, y+1, w-2, 1); ctx.fillRect(x+1, y+h-2, w-2, 1);
+  ctx.fillRect(x+1, y+1, 1, h-2); ctx.fillRect(x+w-2, y+1, 1, h-2);
+}
+
+// ---------------- monster sprites (left half, mirrored) ----------------
+const mir = rows => rows.map(r => r + [...r].reverse().join(''));
+const SPR = {
+EMBERCAT: mir([
+'........','.00.....','.020....','.0220...','.0222000','02222222','02022222','02222222',
+'.0222220','..021113','.0211133','.0211113','..021111','..002211','...00000','........']),
+SPROUTLE: mir([
+'......03','.....033','......03','....0000','...02222','..022222','..022022','.0222222',
+'.0222220','.0222222','..022222','...00222','....0000','........','........','........']),
+AQUAFIN: mir([
+'......01','.....011','....0011','...02211','..022222','.0222222','.0202222','03222222',
+'.0222222','.0222222','..022222','...00022','....0000','........','........','........']),
+VOLTMOUSE: mir([
+'00......','010.....','0110....','.01100..','...02222','..022222','..020222','.0222222',
+'.0332222','..022222','..002222','...00022','....0000','........','........','........']),
+ROCKLET: mir([
+'........','....0000','..001111','.0011111','.0111111','01111111','01101111','01111111',
+'01111110','01111111','.0111111','..011111','...00000','........','........','........']),
+GUSTWING: mir([
+'........','.....000','....0222','....0202','....0223','000.0222','02200222','02222222',
+'.0222222','..002222','....0022','.....000','........','........','........','........']),
+};
+function drawSpr(rows, x, y, sc, flip) {
+  for (let j = 0; j < rows.length; j++)
+    for (let i = 0; i < 16; i++) {
+      const ch = rows[j][flip ? 15 - i : i];
+      if (ch === '.') continue;
+      ctx.fillStyle = P[+ch];
+      ctx.fillRect(x + i*sc, y + j*sc, sc, sc);
+    }
+}
+
+// ---------------- species / moves / types ----------------
+const MOVES = {
+  'SCRATCH':{type:'NORMAL',pow:40}, 'EMBER':{type:'FIRE',pow:40}, 'TACKLE':{type:'NORMAL',pow:40},
+  'VINE WHIP':{type:'GRASS',pow:45}, 'BUBBLE':{type:'WATER',pow:40}, 'QUICK HIT':{type:'NORMAL',pow:40},
+  'SPARK':{type:'ELECTRIC',pow:45}, 'PEBBLE':{type:'ROCK',pow:40}, 'PECK':{type:'FLYING',pow:35},
+  'GUST':{type:'FLYING',pow:40},
+};
+const EFF = {
+  FIRE:{GRASS:2, WATER:.5, FIRE:.5, ROCK:.5},
+  WATER:{FIRE:2, ROCK:2, WATER:.5, GRASS:.5},
+  GRASS:{WATER:2, ROCK:2, FIRE:.5, GRASS:.5, FLYING:.5},
+  ELECTRIC:{WATER:2, FLYING:2, GRASS:.5},
+  ROCK:{FIRE:2, FLYING:2},
+  FLYING:{GRASS:2, ROCK:.5},
+  NORMAL:{ROCK:.5},
+};
+const SPECIES = {
+  EMBERCAT:{type:'FIRE', hp:44, atk:55, def:40, spd:60, moves:['SCRATCH','EMBER']},
+  SPROUTLE:{type:'GRASS', hp:50, atk:48, def:52, spd:42, moves:['TACKLE','VINE WHIP']},
+  AQUAFIN:{type:'WATER', hp:48, atk:50, def:48, spd:50, moves:['TACKLE','BUBBLE']},
+  VOLTMOUSE:{type:'ELECTRIC', hp:38, atk:50, def:35, spd:70, moves:['QUICK HIT','SPARK']},
+  ROCKLET:{type:'ROCK', hp:55, atk:52, def:65, spd:25, moves:['TACKLE','PEBBLE']},
+  GUSTWING:{type:'FLYING', hp:42, atk:48, def:38, spd:65, moves:['PECK','GUST']},
+};
+function makeMon(id, level) {
+  const b = SPECIES[id];
+  const m = {id, name:id, level, exp:0,
+    maxhp:0, hp:0, atk:0, def:0, spd:0, moves:b.moves.slice()};
+  calcStats(m);
+  m.hp = m.maxhp;
+  return m;
+}
+function calcStats(m) {
+  const b = SPECIES[m.id];
+  m.maxhp = Math.floor(b.hp * m.level / 50) + m.level + 10;
+  m.atk = Math.floor(b.atk * m.level / 50) + 5;
+  m.def = Math.floor(b.def * m.level / 50) + 5;
+  m.spd = Math.floor(b.spd * m.level / 50) + 5;
+}
+const expNext = m => m.level * 40;
+
+// ---------------- map ----------------
+const MAP = [
+'TTTTTTTTTTTTTTTTTTTT',
+'T,,,,,,www,,,,,www,T',
+'T,www,,www,,TT,www,T',
+'T,www,,,,,,,TT,,,,,T',
+'T,www,,www,,,,,www,T',
+'T,,,,,,www,,,,,www,T',
+'TTTTTTTT.TTTTTTTTTTT',
+'T,,,,,,,.,,,,,,,,,,T',
+'T,f,f,,,.,,,,f,f,,,T',
+'T,,RR,,,.,,,RR,,,,,T',
+'T,,HD,,,.,,,HD,,f,,T',
+'T,,,,,,,.,,,,,,,,,,T',
+'T,S,,,,,.,,,,,,~~,,T',
+'T,,,,,,,,wwww,,~~,,T',
+'TTTTTTTTTTTTTTTTTTTT',
+].map(r => r.split(''));
+const MW = MAP[0].length, MH = MAP.length;
+const SOLID = new Set(['T','~','R','H','D','S','F']);
+const tileAt = (x, y) => (x < 0 || y < 0 || x >= MW || y >= MH) ? 'T' : MAP[y][x];
+
+// deterministic per-tile noise
+const noise = (x, y, m) => ((x*73 + y*151 + x*y*7) % m + m) % m;
+
+function drawTile(t, x, y, px, py, time) {
+  ctx.fillStyle = P[3]; ctx.fillRect(px, py, 16, 16);
+  if (t === '.') {
+    ctx.fillStyle = P[2];
+    if (noise(x,y,3) === 0) ctx.fillRect(px+4, py+5, 2, 2);
+    ctx.fillRect(px+10, py+11, 2, 2);
+  } else if (t === ',') {
+    ctx.fillStyle = P[2];
+    ctx.fillRect(px+2+noise(x,y,4), py+3, 2, 1);
+    ctx.fillRect(px+9, py+9+noise(x,y,3), 2, 1);
+    ctx.fillRect(px+5, py+13, 2, 1);
+  } else if (t === 'w') {
+    ctx.fillStyle = P[2]; ctx.fillRect(px, py, 16, 16);
+    ctx.fillStyle = P[1];
+    for (let i = 0; i < 4; i++) {
+      const gx = px + 1 + i*4, gy = py + 3 + ((i + x + y) % 2) * 5;
+      ctx.fillRect(gx, gy, 1, 6); ctx.fillRect(gx+2, gy+2, 1, 4);
+    }
+  } else if (t === 'T') {
+    ctx.fillStyle = P[1]; ctx.fillRect(px+2, py+1, 12, 10);
+    ctx.fillStyle = P[2]; ctx.fillRect(px+4, py+3, 3, 2); ctx.fillRect(px+9, py+5, 3, 2);
+    ctx.fillStyle = P[0]; ctx.fillRect(px+6, py+11, 4, 4);
+  } else if (t === '~') {
+    ctx.fillStyle = P[2]; ctx.fillRect(px, py, 16, 16);
+    ctx.fillStyle = P[1];
+    const o = Math.floor(time/500) % 2 * 2;
+    ctx.fillRect(px+2+o, py+4, 6, 1); ctx.fillRect(px+8-o, py+10, 6, 1);
+  } else if (t === 'R') {
+    ctx.fillStyle = P[1]; ctx.fillRect(px, py+2, 16, 14);
+    ctx.fillStyle = P[0]; ctx.fillRect(px, py+2, 16, 2); ctx.fillRect(px, py+8, 16, 1);
+  } else if (t === 'H') {
+    ctx.fillStyle = P[2]; ctx.fillRect(px, py, 16, 16);
+    ctx.fillStyle = P[1]; ctx.fillRect(px+2, py+3, 5, 5); // window
+    ctx.fillStyle = P[0]; ctx.fillRect(px, py, 16, 1);
+  } else if (t === 'D') {
+    ctx.fillStyle = P[2]; ctx.fillRect(px, py, 16, 16);
+    ctx.fillStyle = P[0]; ctx.fillRect(px+3, py+3, 10, 13);
+    ctx.fillStyle = P[2]; ctx.fillRect(px+10, py+9, 2, 2);
+  } else if (t === 'S') {
+    ctx.fillStyle = P[0]; ctx.fillRect(px+7, py+8, 2, 7);
+    ctx.fillStyle = P[1]; ctx.fillRect(px+2, py+2, 12, 7);
+    ctx.fillStyle = P[3]; ctx.fillRect(px+4, py+4, 8, 1); ctx.fillRect(px+4, py+6, 6, 1);
+  } else if (t === 'f') {
+    ctx.fillStyle = P[2]; ctx.fillRect(px+3, py+11, 2, 2); ctx.fillRect(px+11, py+5, 2, 2);
+    const blink = Math.floor(time/600) % 2;
+    ctx.fillStyle = P[blink ? 0 : 1];
+    ctx.fillRect(px+2, py+7, 4, 4); ctx.fillRect(px+10, py+2, 4, 4);
+    ctx.fillStyle = P[3]; ctx.fillRect(px+3, py+8, 2, 2); ctx.fillRect(px+11, py+3, 2, 2);
+  }
+}
+
+// ---------------- people ----------------
+// pal: [hair, cloth]
+function drawPerson(x, y, dir, step, pal) {
+  const [hair, cloth] = pal;
+  ctx.fillStyle = P[3]; ctx.fillRect(x+4, y+2, 8, 7);          // face
+  ctx.fillStyle = P[hair]; ctx.fillRect(x+3, y, 10, 3);        // hair/cap
+  ctx.fillRect(x+3, y+2, 1, 3); ctx.fillRect(x+12, y+2, 1, 3);
+  if (dir === 'up') { ctx.fillStyle = P[hair]; ctx.fillRect(x+4, y+2, 8, 7); }
+  else {
+    ctx.fillStyle = P[0];
+    if (dir !== 'right') ctx.fillRect(x+5, y+5, 2, 2);
+    if (dir !== 'left') ctx.fillRect(x+9, y+5, 2, 2);
+  }
+  ctx.fillStyle = P[cloth]; ctx.fillRect(x+4, y+9, 8, 5);      // body
+  ctx.fillRect(x+2, y+10, 2, 3); ctx.fillRect(x+12, y+10, 2, 3); // arms
+  ctx.fillStyle = P[0];                                         // feet
+  const o = step ? 1 : 0;
+  ctx.fillRect(x+4, y+14 - o, 3, 2 + o); ctx.fillRect(x+9, y+13 + o, 3, 3 - o);
+}
+
+const player = {x:4, y:11, px:4*16, py:11*16, dir:'down', moving:false, tx:4, ty:11,
+  orbs:10, defeatedRival:false};
+const party = [];
+const npcs = [
+  {id:'rex', x:8, y:7, dir:'down', pal:[2,0], gone:false},
+  {id:'villager', x:12, y:11, dir:'down', pal:[0,2], gone:false},
+];
+const npcAt = (x, y) => npcs.find(n => !n.gone && n.x === x && n.y === y);
+
+// ---------------- dialog ----------------
+let state = 'title';
+let dlg = null;      // {pages:[[lines]], i, done}
+let choice = null;   // {opts, i, cb}
+function showText(s, done) {
+  const lines = Array.isArray(s) ? s.flatMap(x => wrap(x)) : wrap(s);
+  const pages = [];
+  for (let i = 0; i < lines.length; i += 3) pages.push(lines.slice(i, i+3));
+  dlg = {pages, i:0, done};
+  state = 'dlg';
+}
+function showChoice(opts, cb) { choice = {opts, i:0, cb}; state = 'choice'; }
+
+// ---------------- battle ----------------
+let B = null;
+function startBattle(enemy, trainer) {
+  B = {enemy, trainer: trainer || null, my: party.find(m => m.hp > 0),
+       phase:'msg', q:[], menuI:0, moveI:0, partyI:0};
+  state = 'battle';
+  if (trainer) B.q.push({t:`RIVAL REX wants to fight!`}, {t:`REX sent out ${enemy.name}!`});
+  else B.q.push({t:`Wild ${enemy.name} appeared!`});
+  B.q.push({t:`Go, ${B.my.name}!`});
+}
+function dmgCalc(a, d, mv) {
+  const m = MOVES[mv];
+  let eff = (EFF[m.type] || {})[SPECIES[d.id].type] || 1;
+  const stab = SPECIES[a.id].type === m.type ? 1.5 : 1;
+  const base = ((2*a.level/5 + 2) * m.pow * a.atk / d.def) / 50 + 2;
+  return {dmg: Math.max(1, Math.floor(base * eff * stab * (0.85 + Math.random()*0.15))), eff};
+}
+function battleTurn(myMove) {
+  const acts = [{a:B.my, d:B.enemy, m:myMove}, {a:B.enemy, d:B.my, m:enemyMove()}];
+  if (B.enemy.spd > B.my.spd) acts.reverse();
+  stepActs(acts, 0);
+  B.phase = 'msg';
+}
+function enemyMove() { return B.enemy.moves[Math.floor(Math.random()*B.enemy.moves.length)]; }
+function enemyFreeAttack() { stepActs([{a:B.enemy, d:B.my, m:enemyMove()}], 0); }
+function stepActs(acts, i) {
+  if (i >= acts.length) return;
+  const {a, d, m} = acts[i];
+  B.q.push({t:`${a.name} used ${m}!`, f:() => {
+    const r = dmgCalc(a, d, m);
+    d.hp = Math.max(0, d.hp - r.dmg);
+    if (r.eff > 1) B.q.push({t:`It's super effective!`});
+    if (r.eff < 1) B.q.push({t:`It's not very effective...`});
+    if (d.hp <= 0) B.q.push({t:`${d.name} fainted!`, f:() => onFaint(d)});
+    else stepActs(acts, i+1);
+  }});
+}
+function onFaint(d) {
+  if (d === B.enemy) {
+    const gain = d.level * 18;
+    B.q.push({t:`${B.my.name} gained ${gain} EXP!`, f:() => {
+      B.my.exp += gain;
+      while (B.my.exp >= expNext(B.my)) {
+        B.my.exp -= expNext(B.my);
+        B.my.level++;
+        const oldMax = B.my.maxhp;
+        calcStats(B.my);
+        B.my.hp += B.my.maxhp - oldMax;
+        B.q.push({t:`${B.my.name} grew to level ${B.my.level}!`});
+      }
+      if (B.trainer) {
+        B.q.push({t:`You defeated RIVAL REX!`}, {t:`REX: Whoa! Okay, okay, you win... Take these 5 ORBS.`,
+          f:() => { player.orbs += 5; player.defeatedRival = true;
+                    npcs.find(n => n.id === 'rex').gone = true; }});
+      }
+      B.q.push({t:'', f:endBattle});
+    }});
+  } else {
+    const alive = party.filter(m => m.hp > 0);
+    if (alive.length) { B.q.push({t:`Choose your next monster!`, f:() => { B.phase = 'party'; B.forced = true; }}); }
+    else B.q.push({t:`You have no monsters left!`}, {t:`You blacked out!`, f:() => {
+      endBattle();
+      party.forEach(m => m.hp = m.maxhp);
+      player.x = player.tx = 4; player.y = player.ty = 11;
+      player.px = 4*16; player.py = 11*16; player.dir = 'down'; player.moving = false;
+      showText('You scurried home and rested up.', () => state = 'walk');
+    }});
+  }
+}
+function endBattle() { B = null; if (state === 'battle') state = 'walk'; }
+function tryCatch() {
+  if (B.trainer) { B.q.push({t:`You can't catch a trainer's monster!`}); B.phase = 'msg'; return; }
+  if (player.orbs <= 0) { B.q.push({t:`You're out of ORBS!`}); B.phase = 'msg'; return; }
+  player.orbs--;
+  B.q.push({t:`You threw an ORB!`, f:() => {
+    const chance = (1 - B.enemy.hp / B.enemy.maxhp) * 0.75 + 0.2;
+    if (Math.random() < chance) {
+      B.q.push({t:`Gotcha! ${B.enemy.name} was caught!`, f:() => {
+        if (party.length < 6) party.push(B.enemy);
+        else B.q.push({t:`Party full! ${B.enemy.name} was sent to PROF. MAPLE.`});
+        B.q.push({t:'', f:endBattle});
+      }});
+    } else {
+      B.q.push({t:`Oh no! It broke free!`, f:enemyFreeAttack});
+    }
+  }});
+  B.phase = 'msg';
+}
+function tryRun() {
+  if (B.trainer) { B.q.push({t:`No! There's no running from a trainer battle!`}); B.phase = 'msg'; return; }
+  if (Math.random() < 0.7) B.q.push({t:`Got away safely!`, f:endBattle});
+  else B.q.push({t:`Can't escape!`, f:enemyFreeAttack});
+  B.phase = 'msg';
+}
+
+// ---------------- overworld ----------------
+const canWalk = (x, y) => !SOLID.has(tileAt(x, y)) && !npcAt(x, y);
+function walkUpdate(dt) {
+  if (player.moving) {
+    const sp = dt * 0.08;
+    const dx = player.tx*16 - player.px, dy = player.ty*16 - player.py;
+    player.px += Math.sign(dx) * Math.min(Math.abs(dx), sp);
+    player.py += Math.sign(dy) * Math.min(Math.abs(dy), sp);
+    if (player.px === player.tx*16 && player.py === player.ty*16) {
+      player.moving = false; player.x = player.tx; player.y = player.ty;
+      if (tileAt(player.x, player.y) === 'w' && Math.random() < 0.15) {
+        const pool = ['VOLTMOUSE','VOLTMOUSE','GUSTWING','GUSTWING','ROCKLET','ROCKLET','SPROUTLE'];
+        const wild = makeMon(pool[Math.floor(Math.random()*pool.length)], 3 + Math.floor(Math.random()*3));
+        startBattle(wild, null);
+      }
+    }
+    return;
+  }
+  if (tap('a')) { interact(); return; }
+  for (const d of ['up','down','left','right']) {
+    if (!held[d]) continue;
+    player.dir = d;
+    const nx = player.x + (d==='left'?-1:d==='right'?1:0);
+    const ny = player.y + (d==='up'?-1:d==='down'?1:0);
+    if (canWalk(nx, ny)) { player.tx = nx; player.ty = ny; player.moving = true; }
+    break;
+  }
+}
+function interact() {
+  const fx = player.x + (player.dir==='left'?-1:player.dir==='right'?1:0);
+  const fy = player.y + (player.dir==='up'?-1:player.dir==='down'?1:0);
+  const n = npcAt(fx, fy);
+  if (n) {
+    n.dir = {up:'down', down:'up', left:'right', right:'left'}[player.dir];
+    if (n.id === 'rex') {
+      showText([`REX: Hey! You got a monster from PROF. MAPLE too?`,
+                `Nobody gets past me without a battle. Let's go!`],
+        () => startBattle(makeMon(rivalPick(), 4), true));
+    } else {
+      showText(`Wild monsters hide in tall grass - try the patch by the pond! Weaken them, then throw an ORB. REX's monster counters yours, so catch and train first!`,
+        () => state = 'walk');
+    }
+    return;
+  }
+  const t = tileAt(fx, fy);
+  if (t === 'S') showText(`EMBER TOWN - Where journeys begin!`, () => state = 'walk');
+  else if (t === 'D') {
+    party.forEach(m => m.hp = m.maxhp);
+    showText(`You took a rest. Your party is fighting fit!`, () => state = 'walk');
+  }
+}
+let rivalStarter = 'AQUAFIN';
+const rivalPick = () => rivalStarter;
+
+// ---------------- render ----------------
+function render(time) {
+  ctx.fillStyle = P[3]; ctx.fillRect(0, 0, 160, 144);
+  if (state === 'title') { renderTitle(time); return; }
+  if (state === 'battle') { renderBattle(); return; }
+  renderWorld(time);
+  if (state === 'dlg') renderDlg();
+  if (state === 'choice') { renderDlg(); renderChoice(); }
+}
+function renderTitle(time) {
+  ctx.fillStyle = P[0]; ctx.fillRect(0, 0, 160, 144);
+  ctx.fillStyle = P[2]; ctx.fillRect(0, 30, 160, 2); ctx.fillRect(0, 66, 160, 2);
+  ctx.font = 'bold 16px monospace'; ctx.textBaseline = 'top'; ctx.fillStyle = P[3];
+  ctx.fillText('MONSTER', 45, 34); ctx.fillText('RED', 63, 50);
+  drawSpr(SPR.EMBERCAT, 56, 76, 3);
+  if (Math.floor(time/500) % 2) txt('PRESS Z TO START', 42, 130, 3);
+  txt('A GB-STYLE HOMAGE', 40, 8, 1);
+}
+function renderWorld(time) {
+  const camX = Math.max(0, Math.min(player.px - 72, MW*16 - 160));
+  const camY = Math.max(0, Math.min(player.py - 64, MH*16 - 144));
+  const x0 = Math.floor(camX/16), y0 = Math.floor(camY/16);
+  for (let y = y0; y <= y0 + 9 && y < MH; y++)
+    for (let x = x0; x <= x0 + 10 && x < MW; x++)
+      drawTile(MAP[y][x], x, y, x*16 - camX, y*16 - camY, time);
+  for (const n of npcs) {
+    if (n.gone) continue;
+    drawPerson(n.x*16 - camX, n.y*16 - camY, n.dir, 0, n.pal);
+  }
+  const step = player.moving && Math.floor(time/120) % 2;
+  drawPerson(player.px - camX, player.py - camY, player.dir, step, [0, 1]);
+  // grass covers feet
+  if (tileAt(player.x, player.y) === 'w' && !player.moving) {
+    ctx.fillStyle = P[1];
+    for (let i = 0; i < 5; i++) ctx.fillRect(player.px - camX + 1 + i*3, player.py - camY + 11, 2, 5);
+  }
+}
+function renderDlg() {
+  box(0, 96, 160, 48);
+  if (!dlg) return;
+  const page = dlg.pages[dlg.i] || [];
+  page.forEach((l, i) => txt(l, 6, 103 + i*12));
+  if (Math.floor(performance.now()/400) % 2) txt('▼', 148, 132);
+}
+function renderChoice() {
+  const h = choice.opts.length * 12 + 10;
+  box(70, 90 - h, 88, h);
+  choice.opts.forEach((o, i) => {
+    if (i === choice.i) txt('▶', 76, 96 - h + i*12);
+    txt(o, 84, 96 - h + i*12);
+  });
+}
+function hpBar(x, y, w, m) {
+  ctx.fillStyle = P[0]; ctx.fillRect(x, y, w, 4);
+  ctx.fillStyle = P[3]; ctx.fillRect(x+1, y+1, w-2, 2);
+  ctx.fillStyle = P[m.hp / m.maxhp < 0.25 ? 0 : 1];
+  ctx.fillRect(x+1, y+1, Math.round((w-2) * m.hp / m.maxhp), 2);
+}
+function renderBattle() {
+  const e = B.enemy, m = B.my;
+  drawSpr(SPR[e.id], 102, 2, 3);
+  drawSpr(SPR[m.id], 8, 44, 3, true);
+  // enemy hud
+  box(2, 2, 76, 24);
+  txt(e.name, 6, 5); txt('L' + e.level, 6, 14); hpBar(26, 16, 48, e);
+  // my hud
+  box(82, 62, 76, 32);
+  txt(m.name, 86, 65); txt('L' + m.level, 86, 74); hpBar(106, 76, 48, m);
+  txt(m.hp + '/' + m.maxhp, 106, 83);
+  box(0, 96, 160, 48);
+  if (B.phase === 'msg') {
+    const cur = B.q[0];
+    wrap(cur ? cur.t : '').forEach((l, i) => txt(l, 6, 103 + i*12));
+    if (Math.floor(performance.now()/400) % 2) txt('▼', 148, 132);
+  } else if (B.phase === 'menu') {
+    ['FIGHT','CATCH','SWITCH','RUN'].forEach((o, i) => {
+      const x = 14 + (i % 2) * 76, y = 105 + Math.floor(i/2) * 18;
+      if (i === B.menuI) txt('▶', x - 8, y);
+      txt(o, x, y);
+    });
+    txt('ORBS x' + player.orbs, 100, 86, 0);
+  } else if (B.phase === 'moves') {
+    m.moves.forEach((mv, i) => {
+      if (i === B.moveI) txt('▶', 8, 103 + i*12);
+      txt(mv + '  (' + MOVES[mv].type + ')', 16, 103 + i*12);
+    });
+  } else if (B.phase === 'party') {
+    party.forEach((p, i) => {
+      if (i === B.partyI) txt('▶', 4, 100 + i*11);
+      txt(`${p.name} L${p.level} ${p.hp}/${p.maxhp}${p === B.my ? ' *' : ''}`, 12, 100 + i*11, p.hp ? 0 : 1);
+    });
+  }
+}
+
+// ---------------- battle input ----------------
+function battleUpdate() {
+  if (B.phase === 'msg') {
+    if (tap('a') || tap('b')) {
+      const it = B.q.shift();
+      if (it && it.f) it.f();
+      if (B && B.q.length === 0 && B.phase === 'msg') B.phase = 'menu';
+      if (B && B.q.length && !B.q[0].t) { // skip empty terminator messages
+        const nx = B.q.shift(); if (nx.f) nx.f();
+      }
+    }
+  } else if (B.phase === 'menu') {
+    if (tap('left') || tap('right')) B.menuI ^= 1;
+    if (tap('up') || tap('down')) B.menuI ^= 2;
+    if (tap('a')) {
+      if (B.menuI === 0) { B.phase = 'moves'; B.moveI = 0; }
+      else if (B.menuI === 1) tryCatch();
+      else if (B.menuI === 2) { B.phase = 'party'; B.forced = false; }
+      else tryRun();
+    }
+  } else if (B.phase === 'moves') {
+    if (tap('up')) B.moveI = (B.moveI + B.my.moves.length - 1) % B.my.moves.length;
+    if (tap('down')) B.moveI = (B.moveI + 1) % B.my.moves.length;
+    if (tap('b')) B.phase = 'menu';
+    if (tap('a')) battleTurn(B.my.moves[B.moveI]);
+  } else if (B.phase === 'party') {
+    if (tap('up')) B.partyI = (B.partyI + party.length - 1) % party.length;
+    if (tap('down')) B.partyI = (B.partyI + 1) % party.length;
+    if (tap('b') && !B.forced) B.phase = 'menu';
+    if (tap('a')) {
+      const pick = party[B.partyI];
+      if (pick.hp <= 0 || pick === B.my) return;
+      const swap = !B.forced;
+      B.my = pick;
+      B.q.push({t:`Go, ${pick.name}!`});
+      if (swap) enemyFreeAttack();
+      B.forced = false;
+      B.phase = 'msg';
+    }
+  }
+}
+
+// ---------------- intro ----------------
+function startIntro() {
+  state = 'walk';
+  showText([`PROF. MAPLE: Welcome to the world of MONSTERS!`,
+            `Wild monsters live in the tall grass north of EMBER TOWN.`,
+            `You'll need a partner of your own. Go on - pick one!`],
+    () => showChoice(['EMBERCAT','SPROUTLE','AQUAFIN'], i => {
+      const pick = ['EMBERCAT','SPROUTLE','AQUAFIN'][i];
+      rivalStarter = {EMBERCAT:'AQUAFIN', SPROUTLE:'EMBERCAT', AQUAFIN:'SPROUTLE'}[pick];
+      party.push(makeMon(pick, 5));
+      showText([`You chose ${pick}! An excellent partner.`,
+                `Your rival REX took ${rivalStarter}. He's waiting on the path north - good luck!`,
+                `Rest at any DOOR to heal. You have 10 ORBS for catching. Off you go!`],
+        () => state = 'walk');
+    }));
+}
+
+// ---------------- state updates ----------------
+function update(dt) {
+  if (state === 'title') { if (tap('a')) startIntro(); }
+  else if (state === 'dlg') {
+    if (tap('a') || tap('b')) {
+      dlg.i++;
+      if (dlg.i >= dlg.pages.length) { const d = dlg.done; dlg = null; if (d) d(); }
+    }
+  } else if (state === 'choice') {
+    if (tap('up')) choice.i = (choice.i + choice.opts.length - 1) % choice.opts.length;
+    if (tap('down')) choice.i = (choice.i + 1) % choice.opts.length;
+    if (tap('a')) { const c = choice; choice = null; c.cb(c.i); }
+  } else if (state === 'walk') walkUpdate(dt);
+  else if (state === 'battle') battleUpdate();
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(50, now - last); last = now;
+  update(dt);
+  render(now);
+  taps.clear();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// dev/test handle
+window.G = {get state(){return state}, player, party, npcs,
+  get battle(){return B},
+  warp(x, y){player.x = player.tx = x; player.y = player.ty = y; player.px = x*16; player.py = y*16;},
+  forceBattle(id, lv){startBattle(makeMon(id || 'VOLTMOUSE', lv || 4), null);}};
+</script>
