@@ -27,6 +27,12 @@ python3 -m http.server 8123 -d monster-red
 | X / Esc | Cancel / back |
 | M | Mute audio |
 
+On phones and tablets an on-screen D-pad and A/B buttons appear automatically,
+and the canvas scales to the screen. The page footer links to
+[aifreedom.in/course](https://aifreedom.in/course) and Amazon affiliate
+searches — set `AFFILIATE_TAG` in `index.html` to your Amazon Associates tag
+to earn commission from them.
+
 ## The game — 36 levels, 6 biomes, 1 champion
 
 A linear world of 36 connected maps, south to north:

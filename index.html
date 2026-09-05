@@ -1,14 +1,50 @@
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>MONSTER RED — 2035</title>
 <style>
-  html,body{margin:0;height:100%;background:radial-gradient(ellipse at 50% 30%,#141b33,#07090f 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui,sans-serif}
+  html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 50% 30%,#141b33,#07090f 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui,sans-serif;overscroll-behavior:none}
   #frame{padding:10px;border-radius:22px;background:linear-gradient(160deg,#232a3d,#0d1017);box-shadow:0 24px 80px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.08)}
-  canvas{width:640px;height:576px;display:block;border-radius:14px}
+  canvas{width:min(640px,calc(100vw - 44px));aspect-ratio:640/576;height:auto;display:block;border-radius:14px;touch-action:none}
   #hint{color:#5d6b8c;margin-top:14px;font-size:13px;letter-spacing:.04em}
   #hint b{color:#8fa3cc;font-weight:600}
+  #touch{display:none;justify-content:space-between;align-items:center;width:min(640px,calc(100vw - 24px));margin:12px 0 18px;user-select:none;-webkit-user-select:none}
+  body.touch #touch{display:flex}
+  body.touch #hint{display:none}
+  #dpad{display:grid;grid-template-areas:". u ." "l c r" ". d .";gap:6px}
+  #dpad [data-k=up]{grid-area:u}#dpad [data-k=left]{grid-area:l}
+  #dpad [data-k=right]{grid-area:r}#dpad [data-k=down]{grid-area:d}
+  .tb{width:58px;height:58px;border-radius:14px;border:1px solid rgba(140,170,230,.35);background:rgba(30,40,70,.55);color:#cdd8f2;font-size:20px;padding:0;touch-action:none;-webkit-tap-highlight-color:transparent}
+  .tb:active{background:rgba(120,160,255,.35)}
+  #ab{display:flex;gap:14px;align-items:flex-end}
+  #ab .tb{width:66px;height:66px;border-radius:50%;font-weight:700;font-size:22px}
+  @media (max-width:700px){#frame{padding:6px;border-radius:14px}}
+  #footer{width:min(640px,calc(100vw - 24px));margin:16px 0 22px;text-align:center;font-size:12.5px;line-height:2;color:#4c5876}
+  #footer a{color:#8fa3cc;text-decoration:none;border-bottom:1px solid rgba(143,163,204,.35)}
+  #footer a:hover,#footer a:focus{color:#c3d2f2;border-bottom-color:#c3d2f2}
+  #footer .course{font-size:13.5px;color:#9fb4dd}
 </style>
 <div id="frame"><canvas id="gb" width="640" height="576"></canvas></div>
 <div id="hint"><b>ARROWS/WASD</b> move · <b>Z/ENTER</b> confirm · <b>X</b> back · <b>M</b> mute</div>
+<div id="touch">
+  <div id="dpad">
+    <button class="tb" data-k="up" aria-label="Up">▲</button>
+    <button class="tb" data-k="left" aria-label="Left">◀</button>
+    <button class="tb" data-k="right" aria-label="Right">▶</button>
+    <button class="tb" data-k="down" aria-label="Down">▼</button>
+  </div>
+  <div id="ab">
+    <button class="tb" data-k="b" aria-label="Cancel">B</button>
+    <button class="tb" data-k="a" aria-label="Confirm">A</button>
+  </div>
+</div>
+<div id="footer">
+  <div class="course">🎓 This game was built with AI — <a href="https://aifreedom.in/course" target="_blank" rel="noopener">learn to build AI products at aifreedom.in</a></div>
+  <div>Retro gaming gear we recommend:
+    <a data-aff href="https://www.amazon.in/s?k=retro+handheld+game+console" target="_blank" rel="noopener nofollow sponsored">handheld consoles</a> ·
+    <a data-aff href="https://www.amazon.in/s?k=usb+game+controller+pc" target="_blank" rel="noopener nofollow sponsored">controllers</a>
+    <span>(affiliate links)</span>
+  </div>
+</div>
 <script>
 'use strict';
 const cv = document.getElementById('gb'), ctx = cv.getContext('2d');
@@ -87,6 +123,26 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { const k = KEYMAP[e.key.toLowerCase()]; if (k) held[k] = false; });
 const tap = k => taps.has(k);
+
+// touch controls: shown on coarse pointers or first touch; buttons feed the same held/taps state
+for (const b of document.querySelectorAll('.tb')) {
+  const k = b.dataset.k;
+  const dn = e => { e.preventDefault(); initAudio(); if (!held[k]) taps.add(k); held[k] = true; };
+  const up = e => { e.preventDefault(); held[k] = false; };
+  b.addEventListener('pointerdown', dn);
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', up);
+  b.addEventListener('pointerleave', up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
+addEventListener('touchstart', () => document.body.classList.add('touch'), {once: true, passive: true});
+
+// Amazon Associates: paste your tag here (e.g. 'aifreedom-21') to earn commission on the footer links
+const AFFILIATE_TAG = '';
+if (AFFILIATE_TAG) document.querySelectorAll('a[data-aff]').forEach(a => {
+  const u = new URL(a.href); u.searchParams.set('tag', AFFILIATE_TAG); a.href = u.toString();
+});
 
 // ---------------- draw helpers ----------------
 function rrect(x, y, w, h, r) {
@@ -991,7 +1047,7 @@ function renderTitle(time) {
   txt('2 0 3 5   E D I T I O N', VW / 2, 122, {s: 16, w: 500, align: 'center', c: '#9fb4dd'});
   txt('36 LEVELS · 6 BIOMES · 1 CHAMPION', VW / 2, VH - 130, {s: 14, w: 600, align: 'center', c: '#8fa3cc'});
   if (Math.floor(time / 500) % 2)
-    txt('PRESS Z', VW / 2, VH - 90, {s: 18, align: 'center', c: '#e8eefc'});
+    txt(document.body.classList.contains('touch') ? 'TAP  A' : 'PRESS Z', VW / 2, VH - 90, {s: 18, align: 'center', c: '#e8eefc'});
   txt('an original homage · not affiliated with Nintendo', VW / 2, VH - 34, {s: 12, w: 400, align: 'center', c: '#5d6b8c'});
 }
 function renderBattle(time, dt) {
